@@ -67,8 +67,37 @@ abstract final class AppData {
   }
 
   static Future<void> addBudget(Budget value) async {
+    value.number ??= await _tryNextNumber(value.createdAt.year);
     budgets.add(await repositories.budgets.save(value));
     _notify();
+  }
+
+  /// Garante que o orçamento tenha número (orçamentos antigos ou criados
+  /// sem internet). Devolve o orçamento já com número, ou o original se não
+  /// for possível gerar agora — nesse caso o PDF sai sem número.
+  static Future<Budget> ensureBudgetNumber(Budget budget) async {
+    if (budget.number != null || budget.id == null) return budget;
+    final number = await _tryNextNumber(budget.createdAt.year);
+    if (number == null) return budget;
+    final numbered = Budget.fromMap(budget.toMap())..number = number;
+    try {
+      await updateBudget(numbered);
+      return numbered;
+    } catch (_) {
+      return budget;
+    }
+  }
+
+  /// Pede o próximo número sem travar o app: sem internet (ou se demorar
+  /// mais de 8 segundos), segue sem número e tenta de novo mais tarde.
+  static Future<int?> _tryNextNumber(int year) async {
+    try {
+      return await repositories.budgets
+          .nextNumber(year)
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> updateBudget(Budget value) async {

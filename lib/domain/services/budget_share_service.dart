@@ -20,7 +20,7 @@ abstract final class BudgetShareService {
       company: company,
       client: client,
     );
-    const fileName = 'Orçamento.pdf';
+    final fileName = BudgetPdfService.fileName(budget);
     await SharePlus.instance.share(
       ShareParams(
         title: 'Orçamento - ${company.companyName}',

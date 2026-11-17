@@ -20,18 +20,21 @@ class SqliteAppRepositories implements AppRepositories {
             databaseHelper,
             'clients',
             Client.fromMap,
-            (v) => v.toMap(),
+            // A tabela antiga do SQLite não tem a coluna "notes".
+            (v) => v.toMap()..remove('notes'),
             (v, id) => Client(
                 id: id,
                 name: v.name,
                 phone: v.phone,
                 address: v.address,
-                email: v.email)),
+                email: v.email,
+                notes: v.notes)),
         budgets = _SqliteBudgetRepository(
             databaseHelper,
             'budgets',
             Budget.fromMap,
-            (v) => v.toMap(),
+            // A tabela antiga do SQLite não tem a coluna "number".
+            (v) => v.toMap()..remove('number'),
             (v, id) => Budget(
                 id: id,
                 clientId: v.clientId,
@@ -46,7 +49,8 @@ class SqliteAppRepositories implements AppRepositories {
                 status: v.status,
                 createdAt: v.createdAt,
                 validUntil: v.validUntil,
-                notes: v.notes)),
+                notes: v.notes,
+                number: v.number)),
         materials = _SqliteMaterialRepository(
             databaseHelper,
             'materials',
@@ -165,6 +169,16 @@ final class _SqliteBudgetRepository extends _SqliteRepository<Budget>
     implements BudgetRepository {
   _SqliteBudgetRepository(
       super.helper, super.table, super.fromMap, super.toMap, super.withId);
+
+  /// O SQLite antigo é usado só para migração e não guarda o número; aqui o
+  /// próximo número é o maior do ano + 1 (suficiente para uso local).
+  @override
+  Future<int> nextNumber(int year) async {
+    final numbers = (await getAll())
+        .where((budget) => budget.createdAt.year == year)
+        .map((budget) => budget.number ?? 0);
+    return (numbers.isEmpty ? 0 : numbers.reduce((a, b) => a > b ? a : b)) + 1;
+  }
 }
 
 final class _SqliteMaterialRepository extends _SqliteRepository<MaterialItem>

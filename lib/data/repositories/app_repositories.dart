@@ -8,7 +8,11 @@ import 'repository.dart';
 
 abstract interface class ClientRepository implements Repository<Client> {}
 
-abstract interface class BudgetRepository implements Repository<Budget> {}
+abstract interface class BudgetRepository implements Repository<Budget> {
+  /// Reserva e devolve o próximo número sequencial de orçamento do [year]
+  /// (1, 2, 3...). Cada chamada consome um número.
+  Future<int> nextNumber(int year);
+}
 
 abstract interface class MaterialRepository
     implements Repository<MaterialItem> {}

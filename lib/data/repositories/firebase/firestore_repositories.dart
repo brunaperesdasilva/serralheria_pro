@@ -28,6 +28,7 @@ class FirestoreAppRepositories implements AppRepositories {
             phone: value.phone,
             address: value.address,
             email: value.email,
+            notes: value.notes,
           ),
         ),
         budgets = _FirestoreBudgetRepository(
@@ -51,6 +52,7 @@ class FirestoreAppRepositories implements AppRepositories {
             createdAt: value.createdAt,
             validUntil: value.validUntil,
             notes: value.notes,
+            number: value.number,
           ),
         ),
         materials = _FirestoreMaterialRepository(
@@ -200,6 +202,32 @@ final class _FirestoreBudgetRepository extends _FirestoreRepository<Budget>
     implements BudgetRepository {
   _FirestoreBudgetRepository(super.firestore, super.userId,
       super.collectionName, super.fromMap, super.toMap, super.withId);
+
+  /// Contador guardado em users/{uid}/settings/counters, um campo por ano
+  /// ("budgets2026": 12). A transação garante que dois orçamentos nunca
+  /// recebam o mesmo número, mesmo se criados ao mesmo tempo em dois
+  /// aparelhos. Precisa de internet: sem conexão, a transação falha.
+  @override
+  Future<int> nextNumber(int year) async {
+    final counters = _firestore
+        .collection('users')
+        .doc(_userId)
+        .collection('settings')
+        .doc('counters');
+    final field = 'budgets$year';
+    try {
+      return await _firestore.runTransaction((transaction) async {
+        final snapshot = await transaction.get(counters);
+        final current = (snapshot.data()?[field] as num?)?.toInt() ?? 0;
+        final next = current + 1;
+        transaction.set(counters, {field: next}, SetOptions(merge: true));
+        return next;
+      });
+    } catch (error) {
+      throw DataException('Não foi possível gerar o número do orçamento.',
+          cause: error);
+    }
+  }
 }
 
 final class _FirestoreMaterialRepository

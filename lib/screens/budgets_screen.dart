@@ -1,434 +1,81 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 
 import '../core/app_card.dart';
 import '../core/app_colors.dart';
 import '../core/errors/error_message.dart';
+import '../core/formatters.dart';
 import '../core/widgets/app_state_view.dart';
 import '../core/widgets/app_dialogs.dart';
 import '../data/app_data.dart';
-import '../domain/services/budget_calculator.dart';
 import '../domain/services/budget_pdf_service.dart';
 import '../domain/services/budget_share_service.dart';
-import '../domain/services/margin_suggestion_service.dart';
 import '../models/budget.dart';
-import '../models/client.dart';
-import '../models/material_item.dart';
+import 'budget_form_screen.dart';
 
 class BudgetsScreen extends StatefulWidget {
-  const BudgetsScreen({super.key, this.onBack});
+  const BudgetsScreen({
+    super.key,
+    this.onBack,
+    this.openFormOnStart = false,
+    this.onFormOpened,
+    this.initialClientId,
+  });
   final VoidCallback? onBack;
+
+  /// Quando verdadeiro, abre o formulário de novo orçamento ao exibir a tela.
+  final bool openFormOnStart;
+  final VoidCallback? onFormOpened;
+
+  /// Cliente que já vem selecionado no formulário aberto por [openFormOnStart]
+  /// (botão "Orçamento" do card de cliente).
+  final int? initialClientId;
 
   @override
   State<BudgetsScreen> createState() => _BudgetsScreenState();
 }
 
 class _BudgetsScreenState extends State<BudgetsScreen> {
-  String _currency(double value) =>
-      'R\$ ${value.toStringAsFixed(2).replaceAll('.', ',')}';
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openFormOnStart) {
+      // Espera o primeiro quadro ser desenhado para poder abrir o formulário.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final clientId = widget.initialClientId;
+        widget.onFormOpened?.call();
+        _openForm(clientId: clientId);
+      });
+    }
+  }
 
-  double _number(String value) =>
-      double.tryParse(value.replaceAll(',', '.').trim()) ?? 0;
+  String _currency(double value) => Formatters.currency(value);
+
+  /// Filtro por estado selecionado nos chips do topo (nulo = todos).
+  BudgetStatus? _statusFilter;
 
   String _date(DateTime value) =>
       '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}/${value.year}';
 
-  Future<void> _openForm({Budget? budget}) async {
+  /// Abre o formulário de orçamento em tela cheia (novo ou edição).
+  Future<void> _openForm({Budget? budget, int? clientId}) async {
     if (AppData.clients.isEmpty) {
       _message('Cadastre um cliente antes de criar um orçamento.');
       return;
     }
-    final editing = budget != null;
-    Client selectedClient = AppData.clients.firstWhere(
-      (client) =>
-          client.id == budget?.clientId || client.name == budget?.clientName,
-      orElse: () => AppData.clients.first,
-    );
-    final margin = TextEditingController(
-        text: editing ? budget.profitMargin.toStringAsFixed(0) : '');
-    final discount = TextEditingController(
-        text: editing && budget.discount > 0
-            ? budget.discount.toStringAsFixed(2).replaceAll('.', ',')
-            : '');
-    final additional = TextEditingController(
-        text: editing && budget.additionalValue > 0
-            ? budget.additionalValue.toStringAsFixed(2).replaceAll('.', ',')
-            : '');
-    final notes = TextEditingController(text: budget?.notes ?? '');
-    final drafts = (budget?.items ??
-            [BudgetItem(description: '', quantity: 1, unitValue: 0)])
-        .map(_BudgetItemDraft.fromItem)
-        .toList();
-    var status = budget?.status ?? BudgetStatus.draft;
-    var saving = false;
-    var validUntil =
-        budget?.validUntil ?? DateTime.now().add(const Duration(days: 15));
-    var calculation = _calculate(drafts, margin, discount, additional);
-    var suggestion = MarginSuggestionService.suggest(
-      AppData.budgets,
-      serviceDescription: drafts.isEmpty ? null : drafts.first.description.text,
-    );
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.white,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setModalState) {
-          void recalculate() => setModalState(() {
-                calculation = _calculate(drafts, margin, discount, additional);
-                suggestion = MarginSuggestionService.suggest(
-                  AppData.budgets,
-                  serviceDescription:
-                      drafts.isEmpty ? null : drafts.first.description.text,
-                );
-              });
-
-          return DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.92,
-            maxChildSize: 0.96,
-            builder: (context, scrollController) => ListView(
-              controller: scrollController,
-              padding: EdgeInsets.fromLTRB(
-                  20, 20, 20, MediaQuery.viewInsetsOf(context).bottom + 24),
-              children: [
-                Text(editing ? 'Editar orçamento' : 'Novo orçamento',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.graphite)),
-                const SizedBox(height: 18),
-                DropdownButtonFormField<Client>(
-                  initialValue: selectedClient,
-                  decoration: const InputDecoration(labelText: 'Cliente'),
-                  items: AppData.clients
-                      .map((client) => DropdownMenuItem(
-                          value: client, child: Text(client.name)))
-                      .toList(),
-                  onChanged: (value) {
-                    if (value != null) selectedClient = value;
-                  },
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Text('Itens',
-                        style: Theme.of(context).textTheme.titleMedium),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: () => setModalState(() => drafts.add(
-                          _BudgetItemDraft.fromItem(BudgetItem(
-                              description: '', quantity: 1, unitValue: 0)))),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Adicionar'),
-                    ),
-                  ],
-                ),
-                ...List.generate(drafts.length, (index) {
-                  final draft = drafts[index];
-                  return AppCard(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    child: Column(
-                      children: [
-                        Row(children: [
-                          Expanded(
-                            child: DropdownButtonFormField<BudgetItemType>(
-                              initialValue: draft.type,
-                              decoration:
-                                  const InputDecoration(labelText: 'Tipo'),
-                              items: const [
-                                DropdownMenuItem(
-                                    value: BudgetItemType.service,
-                                    child: Text('Serviço')),
-                                DropdownMenuItem(
-                                    value: BudgetItemType.material,
-                                    child: Text('Material')),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setModalState(() => draft.type = value);
-                                }
-                              },
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Remover item',
-                            onPressed: drafts.length == 1
-                                ? null
-                                : () {
-                                    draft.dispose();
-                                    setModalState(() => drafts.removeAt(index));
-                                    recalculate();
-                                  },
-                            icon: const Icon(Icons.delete_outline),
-                          ),
-                        ]),
-                        if (draft.type == BudgetItemType.material &&
-                            AppData.materials.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          DropdownButtonFormField<MaterialItem>(
-                            initialValue: AppData.materials
-                                .where((item) => item.id == draft.materialId)
-                                .firstOrNull,
-                            decoration: const InputDecoration(
-                                labelText: 'Material do estoque'),
-                            items: AppData.materials
-                                .map((item) => DropdownMenuItem(
-                                    value: item, child: Text(item.name)))
-                                .toList(),
-                            onChanged: (item) {
-                              if (item == null) return;
-                              draft.materialId = item.id;
-                              draft.description.text = item.name;
-                              draft.unitValue.text = item.costPrice
-                                  .toStringAsFixed(2)
-                                  .replaceAll('.', ',');
-                              recalculate();
-                            },
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                        TextFormField(
-                          controller: draft.description,
-                          decoration:
-                              const InputDecoration(labelText: 'Descrição'),
-                          onChanged: (_) => recalculate(),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: draft.quantity,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                  labelText: 'Quantidade', hintText: '0'),
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                    RegExp(r'[0-9,.]')),
-                              ],
-                              onChanged: (_) => recalculate(),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextFormField(
-                              controller: draft.unitValue,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Valor unitário',
-                                hintText: '0,00',
-                                prefixText: 'R\$ ',
-                              ),
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                    RegExp(r'[0-9,.]')),
-                              ],
-                              onChanged: (_) => recalculate(),
-                            ),
-                          ),
-                        ]),
-                      ],
-                    ),
-                  );
-                }),
-                if (suggestion != null) ...[
-                  _MarginSuggestionCard(
-                    suggestion: suggestion!,
-                    onApply: () {
-                      margin.text =
-                          suggestion!.suggestedMargin.toStringAsFixed(1);
-                      recalculate();
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                Row(children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: margin,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                          labelText: 'Margem (%)', hintText: '0'),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9,.]')),
-                      ],
-                      onChanged: (_) => recalculate(),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: discount,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Desconto',
-                        hintText: '0,00',
-                        prefixText: 'R\$ ',
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9,.]')),
-                      ],
-                      onChanged: (_) => recalculate(),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: additional,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Adicional',
-                        hintText: '0,00',
-                        prefixText: 'R\$ ',
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9,.]')),
-                      ],
-                      onChanged: (_) => recalculate(),
-                    ),
-                  ),
-                ]),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<BudgetStatus>(
-                  initialValue: status,
-                  decoration: const InputDecoration(labelText: 'Estado'),
-                  items: BudgetStatus.values
-                      .map((value) => DropdownMenuItem(
-                          value: value, child: Text(value.label)))
-                      .toList(),
-                  onChanged: (value) {
-                    if (value != null) status = value;
-                  },
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Validade'),
-                  subtitle: Text(_date(validUntil)),
-                  trailing: const Icon(Icons.calendar_month_outlined),
-                  onTap: () async {
-                    final selected = await showDatePicker(
-                      context: context,
-                      initialDate: validUntil,
-                      firstDate: DateTime.now(),
-                      lastDate: DateTime.now().add(const Duration(days: 730)),
-                    );
-                    if (selected != null) {
-                      setModalState(() => validUntil = selected);
-                    }
-                  },
-                ),
-                TextFormField(
-                  controller: notes,
-                  maxLines: 3,
-                  decoration: const InputDecoration(labelText: 'Observações'),
-                ),
-                const SizedBox(height: 16),
-                _TotalsCard(calculation: calculation, currency: _currency),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  onPressed: saving
-                      ? null
-                      : () async {
-                          final items =
-                              drafts.map((value) => value.toItem()).toList();
-                          if (items.any((item) =>
-                              item.description.trim().isEmpty ||
-                              item.quantity <= 0 ||
-                              item.unitValue < 0)) {
-                            _message(
-                                'Revise descrição, quantidade e valor dos itens.');
-                            return;
-                          }
-                          if (_number(margin.text) < 0 ||
-                              _number(discount.text) < 0 ||
-                              _number(additional.text) < 0) {
-                            _message(
-                                'Margem, desconto e adicional não podem ser negativos.');
-                            return;
-                          }
-                          final description =
-                              items.map((e) => e.description).join(', ');
-                          final value = Budget(
-                            id: budget?.id,
-                            clientId: selectedClient.id,
-                            clientName: selectedClient.name,
-                            serviceDescription: description,
-                            baseValue: calculation.subtotal,
-                            profitMargin: _number(margin.text),
-                            finalValue: calculation.total,
-                            items: items,
-                            discount: _number(discount.text),
-                            additionalValue: _number(additional.text),
-                            status: status,
-                            createdAt: budget?.createdAt,
-                            validUntil: validUntil,
-                            notes: notes.text.trim(),
-                          );
-                          setModalState(() => saving = true);
-                          try {
-                            if (editing) {
-                              await AppData.updateBudget(value);
-                            } else {
-                              await AppData.addBudget(value);
-                            }
-                            if (!mounted || !sheetContext.mounted) return;
-                            Navigator.pop(sheetContext);
-                            _message(editing
-                                ? 'Orçamento atualizado com sucesso!'
-                                : 'Orçamento criado com sucesso!');
-                          } catch (error) {
-                            if (mounted) _message(ErrorMessage.from(error));
-                            if (sheetContext.mounted) {
-                              setModalState(() => saving = false);
-                            }
-                          }
-                        },
-                  child: saving
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2.4),
-                        )
-                      : const Text('Salvar orçamento'),
-                ),
-              ],
-            ),
-          );
-        },
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) =>
+            BudgetFormScreen(budget: budget, initialClientId: clientId),
       ),
     );
-
-    margin.dispose();
-    discount.dispose();
-    additional.dispose();
-    notes.dispose();
-    for (final draft in drafts) {
-      draft.dispose();
+    if (saved == true && mounted) {
+      _message(budget == null
+          ? 'Orçamento criado com sucesso!'
+          : 'Orçamento atualizado com sucesso!');
     }
-  }
-
-  BudgetCalculation _calculate(
-          List<_BudgetItemDraft> drafts,
-          TextEditingController margin,
-          TextEditingController discount,
-          TextEditingController additional) =>
-      BudgetCalculator.calculate(
-        itemValues: drafts.map((item) =>
-            _positive(item.quantity.text) * _positive(item.unitValue.text)),
-        profitMarginPercent: _positive(margin.text),
-        discount: _positive(discount.text),
-        additionalValue: _positive(additional.text),
-      );
-
-  double _positive(String value) {
-    final parsed = _number(value);
-    return parsed < 0 ? 0 : parsed;
   }
 
   Future<void> _duplicate(Budget source) async {
@@ -452,6 +99,8 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
 
   Future<void> _previewPdf(Budget budget) async {
     try {
+      // Orçamentos antigos recebem número na primeira vez que geram o PDF.
+      budget = await AppData.ensureBudgetNumber(budget);
       final client = AppData.clients
           .where((value) => value.id == budget.clientId)
           .firstOrNull;
@@ -461,7 +110,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
         client: client,
       );
       await Printing.layoutPdf(
-        name: 'Orçamento.pdf',
+        name: BudgetPdfService.fileName(budget),
         onLayout: (_) async => bytes,
       );
     } catch (_) {
@@ -469,7 +118,11 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
     }
   }
 
-  void _openShareOptions(Budget budget) {
+  /// Gera o PDF e abre o compartilhamento do celular (WhatsApp, e-mail...).
+  /// Se o orçamento ainda é rascunho, pergunta se deve marcá-lo como enviado.
+  Future<void> _send(Budget budget) async {
+    budget = await AppData.ensureBudgetNumber(budget);
+    if (!mounted) return;
     final client = AppData.clients
         .where((value) => value.id == budget.clientId)
         .firstOrNull;
@@ -477,69 +130,50 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
       _message('Cliente do orçamento não foi encontrado.');
       return;
     }
-    showModalBottomSheet<void>(
+    final box = context.findRenderObject() as RenderBox?;
+    try {
+      await BudgetShareService.sharePdf(
+        budget: budget,
+        company: AppData.companyProfile,
+        client: client,
+        sharePositionOrigin:
+            box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      );
+    } catch (_) {
+      if (mounted) _message('Não foi possível compartilhar o PDF.');
+      return;
+    }
+    if (!mounted || budget.status != BudgetStatus.draft) return;
+    final markAsSent = await showDialog<bool>(
       context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.chat_outlined, color: Colors.green),
-                title: const Text('Enviar PDF pelo WhatsApp'),
-                subtitle: Text(client.phone.isEmpty
-                    ? 'O PDF será anexado; escolha a conversa no WhatsApp.'
-                    : 'PDF anexado • cliente: ${client.phone}'),
-                onTap: () async {
-                  Navigator.pop(sheetContext);
-                  final box = context.findRenderObject() as RenderBox?;
-                  try {
-                    await BudgetShareService.sharePdf(
-                      budget: budget,
-                      company: AppData.companyProfile,
-                      client: client,
-                      sharePositionOrigin: box == null
-                          ? null
-                          : box.localToGlobal(Offset.zero) & box.size,
-                    );
-                  } catch (_) {
-                    if (mounted) {
-                      _message('Não foi possível compartilhar o PDF.');
-                    }
-                  }
-                },
-              ),
-              ListTile(
-                leading:
-                    const Icon(Icons.share_outlined, color: AppColors.primary),
-                title: const Text('Compartilhar em outro aplicativo'),
-                subtitle:
-                    const Text('Enviar o PDF por e-mail, Drive ou outro app.'),
-                onTap: () async {
-                  Navigator.pop(sheetContext);
-                  final box = context.findRenderObject() as RenderBox?;
-                  try {
-                    await BudgetShareService.sharePdf(
-                      budget: budget,
-                      company: AppData.companyProfile,
-                      client: client,
-                      sharePositionOrigin: box == null
-                          ? null
-                          : box.localToGlobal(Offset.zero) & box.size,
-                    );
-                  } catch (_) {
-                    if (mounted) {
-                      _message('Não foi possível compartilhar o PDF.');
-                    }
-                  }
-                },
-              ),
-            ],
-          ),
-        ),
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(Icons.send_outlined, color: AppColors.primary),
+        title: const Text('Orçamento enviado?'),
+        content: Text(
+            'Deseja marcar o orçamento de ${budget.clientName} como "Enviado"?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Agora não')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Marcar como enviado')),
+        ],
       ),
     );
+    if (markAsSent == true) await _changeStatus(budget, BudgetStatus.sent);
+  }
+
+  /// Muda só o estado do orçamento (Enviado, Aprovado, Recusado...) e salva.
+  Future<void> _changeStatus(Budget budget, BudgetStatus status) async {
+    // Trabalha numa cópia para não alterar a lista local se o salvamento falhar.
+    final updated = Budget.fromMap(budget.toMap())..status = status;
+    try {
+      await AppData.updateBudget(updated);
+      if (mounted) _message('Orçamento marcado como "${status.label}".');
+    } catch (error) {
+      if (mounted) _message(ErrorMessage.from(error));
+    }
   }
 
   Future<void> _confirmDelete(Budget budget) async {
@@ -558,6 +192,20 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
   Widget build(BuildContext context) {
     final budgets = [...AppData.budgets]
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final visible = _statusFilter == null
+        ? budgets
+        : budgets.where((budget) => budget.status == _statusFilter).toList();
+    final open = budgets
+        .where((budget) =>
+            budget.status == BudgetStatus.draft ||
+            budget.status == BudgetStatus.sent)
+        .toList();
+    final approved = budgets
+        .where((budget) => budget.status == BudgetStatus.approved)
+        .toList();
+    double sum(List<Budget> values) =>
+        values.fold<double>(0, (total, budget) => total + budget.finalValue);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -567,11 +215,15 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                 onPressed: widget.onBack, icon: const Icon(Icons.arrow_back)),
         title: const Text('Orçamentos'),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openForm,
-        icon: const Icon(Icons.add),
-        label: const Text('Novo orçamento'),
-      ),
+      // Com a lista vazia, o botão "Novo orçamento" já aparece no centro da
+      // tela; o botão flutuante só é exibido quando há orçamentos.
+      floatingActionButton: budgets.isEmpty
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _openForm,
+              icon: const Icon(Icons.add),
+              label: const Text('Novo orçamento'),
+            ),
       body: budgets.isEmpty
           ? AppStateView.empty(
               title: 'Nenhum orçamento cadastrado',
@@ -579,128 +231,128 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
               actionLabel: 'Novo orçamento',
               onAction: _openForm,
             )
-          : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 90),
-              itemCount: budgets.length,
-              itemBuilder: (context, index) {
-                final budget = budgets[index];
-                return BudgetCard(
-                  budget: budget,
-                  currency: _currency,
-                  date: _date,
-                  onEdit: () => _openForm(budget: budget),
-                  onDuplicate: () => _duplicate(budget),
-                  onPdf: () => _previewPdf(budget),
-                  onShare: () => _openShareOptions(budget),
-                  onDelete: () => _confirmDelete(budget),
-                );
-              },
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 90),
+              children: [
+                Row(children: [
+                  _SummaryTile(
+                    label: 'Em aberto (${open.length})',
+                    value: _currency(sum(open)),
+                    background: const Color(0xFFFAEEDA),
+                    labelColor: const Color(0xFF854F0B),
+                    valueColor: const Color(0xFF633806),
+                  ),
+                  const SizedBox(width: 10),
+                  _SummaryTile(
+                    label: 'Aprovados (${approved.length})',
+                    value: _currency(sum(approved)),
+                    background: const Color(0xFFEAF3DE),
+                    labelColor: const Color(0xFF3B6D11),
+                    valueColor: const Color(0xFF27500A),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    _filterChip('Todos', null, budgets.length),
+                    for (final status in BudgetStatus.values)
+                      _filterChip(status.label, status,
+                          budgets.where((b) => b.status == status).length),
+                  ]),
+                ),
+                const SizedBox(height: 14),
+                if (visible.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 40),
+                    child: Text(
+                      'Nenhum orçamento "${_statusFilter?.label ?? ''}".',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: AppColors.darkGray),
+                    ),
+                  )
+                else
+                  ...visible.map((budget) => BudgetCard(
+                        budget: budget,
+                        currency: _currency,
+                        date: _date,
+                        onEdit: () => _openForm(budget: budget),
+                        onDuplicate: () => _duplicate(budget),
+                        onPdf: () => _previewPdf(budget),
+                        onSend: () => _send(budget),
+                        onStatusChange: (status) =>
+                            _changeStatus(budget, status),
+                        onDelete: () => _confirmDelete(budget),
+                      )),
+              ],
             ),
+    );
+  }
+
+  Widget _filterChip(String label, BudgetStatus? status, int count) {
+    final selected = _statusFilter == status;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text('$label $count'),
+        selected: selected,
+        showCheckmark: false,
+        labelStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: selected ? AppColors.primary : AppColors.graphite,
+        ),
+        side: BorderSide(
+            color: selected ? AppColors.primary : AppColors.lightGray),
+        onSelected: (_) => setState(() => _statusFilter = status),
+      ),
     );
   }
 }
 
-class _BudgetItemDraft {
-  _BudgetItemDraft.fromItem(BudgetItem item)
-      : description = TextEditingController(text: item.description),
-        quantity = TextEditingController(
-            text: item.description.isEmpty ? '' : item.quantity.toString()),
-        unitValue = TextEditingController(
-            text: item.description.isEmpty
-                ? ''
-                : item.unitValue.toStringAsFixed(2).replaceAll('.', ',')),
-        type = item.type,
-        materialId = item.materialId;
-
-  final TextEditingController description;
-  final TextEditingController quantity;
-  final TextEditingController unitValue;
-  BudgetItemType type;
-  int? materialId;
-
-  BudgetItem toItem() => BudgetItem(
-        description: description.text.trim(),
-        quantity: double.tryParse(quantity.text.replaceAll(',', '.')) ?? 0,
-        unitValue: double.tryParse(unitValue.text.replaceAll(',', '.')) ?? 0,
-        type: type,
-        materialId: materialId,
-      );
-
-  void dispose() {
-    description.dispose();
-    quantity.dispose();
-    unitValue.dispose();
-  }
-}
-
-class _MarginSuggestionCard extends StatelessWidget {
-  const _MarginSuggestionCard({
-    required this.suggestion,
-    required this.onApply,
+/// Bloco de resumo do topo (Em aberto / Aprovados).
+class _SummaryTile extends StatelessWidget {
+  const _SummaryTile({
+    required this.label,
+    required this.value,
+    required this.background,
+    required this.labelColor,
+    required this.valueColor,
   });
 
-  final MarginSuggestion suggestion;
-  final VoidCallback onApply;
+  final String label;
+  final String value;
+  final Color background;
+  final Color labelColor;
+  final Color valueColor;
 
   @override
-  Widget build(BuildContext context) => AppCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              const Icon(Icons.auto_graph, color: AppColors.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Sugestão: ${suggestion.suggestedMargin.toStringAsFixed(1)}%',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-              TextButton(onPressed: onApply, child: const Text('Aplicar')),
-            ]),
-            Text(
-              suggestion.explanation,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: AppColors.darkGray),
+  Widget build(BuildContext context) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: labelColor,
+                    fontWeight: FontWeight.w600)),
+            const SizedBox(height: 3),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(value,
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: valueColor)),
             ),
-            const SizedBox(height: 4),
-            const Text(
-              'É apenas uma referência; você pode informar qualquer margem.',
-              style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
-            ),
-          ],
+          ]),
         ),
-      );
-}
-
-class _TotalsCard extends StatelessWidget {
-  const _TotalsCard({required this.calculation, required this.currency});
-  final BudgetCalculation calculation;
-  final String Function(double) currency;
-
-  @override
-  Widget build(BuildContext context) => AppCard(
-        child: Column(children: [
-          _line('Subtotal', calculation.subtotal),
-          _line('Lucro', calculation.profit),
-          _line('Desconto', -calculation.discount),
-          _line('Adicional', calculation.additionalValue),
-          const Divider(),
-          _line('Total', calculation.total, strong: true),
-        ]),
-      );
-
-  Widget _line(String label, double value, {bool strong = false}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(children: [
-          Expanded(child: Text(label)),
-          Text(currency(value),
-              style: TextStyle(
-                  fontWeight: strong ? FontWeight.bold : FontWeight.normal,
-                  color: strong ? AppColors.primary : null)),
-        ]),
       );
 }
 
@@ -713,7 +365,8 @@ class BudgetCard extends StatelessWidget {
     required this.onEdit,
     required this.onDuplicate,
     required this.onPdf,
-    required this.onShare,
+    required this.onSend,
+    required this.onStatusChange,
     required this.onDelete,
   });
 
@@ -723,53 +376,248 @@ class BudgetCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDuplicate;
   final VoidCallback onPdf;
-  final VoidCallback onShare;
+  final VoidCallback onSend;
+  final ValueChanged<BudgetStatus> onStatusChange;
   final VoidCallback onDelete;
 
+  /// Cores (fundo, texto) da etiqueta de cada estado.
+  static (Color, Color) statusColors(BudgetStatus status) => switch (status) {
+        BudgetStatus.draft => (
+            const Color(0xFFF1EFE8),
+            const Color(0xFF444441)
+          ),
+        BudgetStatus.sent => (const Color(0xFFE6F1FB), const Color(0xFF0C447C)),
+        BudgetStatus.approved => (
+            const Color(0xFFEAF3DE),
+            const Color(0xFF27500A)
+          ),
+        BudgetStatus.declined => (
+            const Color(0xFFFCEBEB),
+            const Color(0xFF791F1F)
+          ),
+      };
+
   @override
-  Widget build(BuildContext context) => AppCard(
-        margin: const EdgeInsets.only(bottom: 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(
-              child: Text(budget.clientName,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold)),
+  Widget build(BuildContext context) {
+    final (statusBg, statusFg) = statusColors(budget.status);
+    final items = budget.items.length;
+    final subtitle = [
+      if (budget.code != null) 'Nº ${budget.code}',
+      if (budget.serviceDescription.trim().isNotEmpty)
+        budget.serviceDescription.trim(),
+      '$items ${items == 1 ? 'item' : 'itens'}',
+    ].join(' · ');
+    final validity = _validity();
+
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(16, 14, 6, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(budget.clientName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.graphite)),
+              const SizedBox(height: 2),
+              Text(subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12.5, color: AppColors.darkGray)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: statusBg,
+              borderRadius: BorderRadius.circular(12),
             ),
-            Chip(label: Text(budget.status.label)),
-          ]),
-          Text(
-              '${budget.items.length} item(ns) • válido até ${date(budget.validUntil)}'),
-          const SizedBox(height: 8),
-          Text(currency(budget.finalValue),
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  color: AppColors.primary, fontWeight: FontWeight.bold)),
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            IconButton(
-                onPressed: onPdf,
-                tooltip: 'Visualizar PDF',
-                icon: const Icon(Icons.picture_as_pdf_outlined,
-                    color: AppColors.primary)),
-            IconButton(
-                onPressed: onShare,
-                tooltip: 'Compartilhar',
-                icon: const Icon(Icons.share_outlined)),
-            IconButton(
-                onPressed: onEdit,
-                tooltip: 'Editar',
-                icon: const Icon(Icons.edit_outlined)),
-            IconButton(
-                onPressed: onDuplicate,
-                tooltip: 'Duplicar',
-                icon: const Icon(Icons.copy_outlined)),
-            IconButton(
-                onPressed: onDelete,
-                tooltip: 'Excluir',
-                icon:
-                    const Icon(Icons.delete_outline, color: AppColors.danger)),
-          ]),
+            child: Text(budget.status.label,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: statusFg)),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Mais opções',
+            icon: const Icon(Icons.more_vert, color: AppColors.darkGray),
+            onSelected: (value) => switch (value) {
+              'edit' => onEdit(),
+              'duplicate' => onDuplicate(),
+              'decline' => onStatusChange(BudgetStatus.declined),
+              'draft' => onStatusChange(BudgetStatus.draft),
+              _ => onDelete(),
+            },
+            itemBuilder: (context) => [
+              _menuItem('edit', Icons.edit_outlined, 'Editar'),
+              _menuItem('duplicate', Icons.copy_outlined, 'Duplicar'),
+              if (budget.status != BudgetStatus.declined)
+                _menuItem(
+                    'decline', Icons.block_outlined, 'Marcar como recusado'),
+              if (budget.status != BudgetStatus.draft)
+                _menuItem('draft', Icons.undo_outlined, 'Voltar para rascunho'),
+              _menuItem('delete', Icons.delete_outline, 'Excluir',
+                  color: AppColors.danger),
+            ],
+          ),
         ]),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(currency(budget.finalValue),
+                    style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary)),
+              ),
+            ),
+            if (validity != null)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.schedule, size: 14, color: validity.$2),
+                const SizedBox(width: 4),
+                Text(validity.$1,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: validity.$2)),
+              ]),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: Row(children: _actions()),
+        ),
+      ]),
+    );
+  }
+
+  /// Botões do card: o principal depende do estado do orçamento.
+  List<Widget> _actions() {
+    final pdf = _CardButton(
+        icon: Icons.picture_as_pdf_outlined, label: 'Ver PDF', onTap: onPdf);
+    return switch (budget.status) {
+      BudgetStatus.draft => [
+          _CardButton(
+              icon: Icons.send_outlined,
+              label: 'Enviar',
+              primary: true,
+              onTap: onSend),
+          const SizedBox(width: 8),
+          pdf,
+        ],
+      BudgetStatus.sent => [
+          _CardButton(
+              icon: Icons.check,
+              label: 'Aprovar',
+              background: const Color(0xFFEAF3DE),
+              foreground: const Color(0xFF27500A),
+              onTap: () => onStatusChange(BudgetStatus.approved)),
+          const SizedBox(width: 8),
+          pdf,
+        ],
+      _ => [
+          pdf,
+          const SizedBox(width: 8),
+          _CardButton(
+              icon: Icons.share_outlined, label: 'Compartilhar', onTap: onSend),
+        ],
+    };
+  }
+
+  /// Texto e cor da validade; só para orçamentos ainda em aberto.
+  (String, Color)? _validity() {
+    if (budget.status == BudgetStatus.approved ||
+        budget.status == BudgetStatus.declined) {
+      return null;
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final limit = DateTime(
+        budget.validUntil.year, budget.validUntil.month, budget.validUntil.day);
+    final days = limit.difference(today).inDays;
+    if (days < 0) return ('vencido', AppColors.danger);
+    if (days == 0) return ('vence hoje', const Color(0xFF854F0B));
+    if (days <= 7) {
+      return (
+        'vence em $days ${days == 1 ? 'dia' : 'dias'}',
+        const Color(0xFF854F0B)
       );
+    }
+    return ('válido até ${date(budget.validUntil)}', AppColors.darkGray);
+  }
+
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label,
+          {Color? color}) =>
+      PopupMenuItem(
+        value: value,
+        child: ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(icon, color: color),
+          title: Text(label, style: TextStyle(color: color)),
+        ),
+      );
+}
+
+/// Botão largo usado nas ações do card de orçamento.
+class _CardButton extends StatelessWidget {
+  const _CardButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.primary = false,
+    this.background,
+    this.foreground,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool primary;
+  final Color? background;
+  final Color? foreground;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg =
+        background ?? (primary ? AppColors.primary : const Color(0xFFF4F4F5));
+    final fg = foreground ?? (primary ? Colors.white : AppColors.graphite);
+    return Expanded(
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(icon, size: 18, color: fg),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w700, color: fg)),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 }

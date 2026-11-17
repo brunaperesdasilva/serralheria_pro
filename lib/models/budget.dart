@@ -57,6 +57,7 @@ class Budget {
     DateTime? createdAt,
     DateTime? validUntil,
     this.notes = '',
+    this.number,
   })  : items = items ??
             [
               BudgetItem(
@@ -83,6 +84,10 @@ class Budget {
   DateTime validUntil;
   String notes;
 
+  /// Número sequencial do orçamento dentro do ano de criação (1, 2, 3...).
+  /// Independe do [id], que é a identificação interna no banco.
+  int? number;
+
   factory Budget.fromMap(Map<String, dynamic> map) {
     final baseValue = (map['baseValue'] as num?)?.toDouble() ?? 0;
     final description = map['serviceDescription'] as String? ?? '';
@@ -107,6 +112,7 @@ class Budget {
       validUntil: DateTime.tryParse(map['validUntil'] as String? ?? '') ??
           DateTime.now().add(const Duration(days: 15)),
       notes: map['notes'] as String? ?? '',
+      number: (map['number'] as num?)?.toInt(),
     );
   }
 
@@ -156,7 +162,14 @@ class Budget {
         'createdAt': createdAt.toIso8601String(),
         'validUntil': validUntil.toIso8601String(),
         'notes': notes,
+        'number': number,
       };
+
+  /// Número exibido para o cliente: ano de criação + sequência do ano,
+  /// por exemplo "2026-0012". Nulo enquanto o orçamento não tem número.
+  String? get code => number == null
+      ? null
+      : '${createdAt.year}-${number.toString().padLeft(4, '0')}';
 
   Map<String, dynamic> toCloudMap() {
     final map = toMap()..remove('itemsJson');

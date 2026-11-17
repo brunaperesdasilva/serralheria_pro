@@ -138,7 +138,11 @@ class AppTheme {
       selectedColor: AppColors.primary.withValues(alpha: 0.10),
       side: const BorderSide(color: AppColors.lightGray),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      labelStyle: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600),
+      labelStyle: GoogleFonts.inter(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: AppColors.graphite,
+      ),
     ),
     navigationBarTheme: NavigationBarThemeData(
       height: 70,

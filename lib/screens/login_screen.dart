@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_auth.dart';
 import '../core/app_colors.dart';
@@ -71,6 +72,16 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Ícones da barra de status (hora, bateria) escuros: esta tela não tem
+    // AppBar e, sem isso, herdava os ícones brancos do Início/Perfil,
+    // que ficavam invisíveis sobre o fundo claro.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: Center(

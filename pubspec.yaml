@@ -41,6 +41,9 @@ flutter:
 
   assets:
     - assets/images/
+    # Fonte do PDF do orçamento (Libre Franklin, licença SIL OFL 1.1),
+    # com acentos e "ç" — a Helvetica embutida no pacote pdf não tem.
+    - assets/fonts/
 
 flutter_native_splash:
   color: "#7A0E0E"

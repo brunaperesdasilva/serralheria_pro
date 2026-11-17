@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_colors.dart';
 import '../data/app_data.dart';
+import '../models/client.dart';
 import 'budgets_screen.dart';
 import 'clients_screen.dart';
 import 'dashboard_screen.dart';
@@ -46,11 +47,30 @@ class _MainScreenState extends State<MainScreen> {
                     revision: revision,
                     onNavigate: (index) =>
                         setState(() => _currentIndex = index),
+                    onCreate: _openWithForm,
                   ),
-                  ClientsScreen(onBack: _goHome),
-                  BudgetsScreen(onBack: _goHome),
-                  StockScreen(onBack: _goHome),
-                  ScheduleScreen(onBack: _goHome),
+                  ClientsScreen(
+                    onBack: _goHome,
+                    openFormOnStart: _pendingForm == 1,
+                    onFormOpened: _formOpened,
+                    onNewBudget: _newBudgetFor,
+                  ),
+                  BudgetsScreen(
+                    onBack: _goHome,
+                    openFormOnStart: _pendingForm == 2,
+                    onFormOpened: _formOpened,
+                    initialClientId: _pendingClientId,
+                  ),
+                  StockScreen(
+                    onBack: _goHome,
+                    openFormOnStart: _pendingForm == 3,
+                    onFormOpened: _formOpened,
+                  ),
+                  ScheduleScreen(
+                    onBack: _goHome,
+                    openFormOnStart: _pendingForm == 4,
+                    onFormOpened: _formOpened,
+                  ),
                 ][_currentIndex],
               ),
             ),
@@ -93,6 +113,35 @@ class _MainScreenState extends State<MainScreen> {
     setState(() {
       _currentIndex = 0;
     });
+  }
+
+  /// Aba que deve abrir já com o formulário de cadastro (atalhos
+  /// "Criar novo" da tela Início). Fica nula depois que o formulário abre.
+  int? _pendingForm;
+
+  /// Cliente que deve vir selecionado no novo orçamento (botão "Orçamento"
+  /// do card de cliente).
+  int? _pendingClientId;
+
+  void _openWithForm(int index) => setState(() {
+        _currentIndex = index;
+        _pendingForm = index;
+        _pendingClientId = null;
+      });
+
+  void _newBudgetFor(Client client) => setState(() {
+        _currentIndex = 2;
+        _pendingForm = 2;
+        _pendingClientId = client.id;
+      });
+
+  void _formOpened() {
+    if (_pendingForm != null || _pendingClientId != null) {
+      setState(() {
+        _pendingForm = null;
+        _pendingClientId = null;
+      });
+    }
   }
 }
 
