@@ -9,6 +9,7 @@ import '../core/app_card.dart';
 import '../core/app_colors.dart';
 import '../core/errors/error_message.dart';
 import '../core/formatters.dart';
+import '../core/input_formatters.dart';
 import '../core/sync_status.dart';
 import '../core/widgets/company_avatar.dart';
 import '../data/app_data.dart';
@@ -54,7 +55,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final profile = AppData.companyProfile;
     companyNameController.text = profile.companyName;
     responsibleNameController.text = profile.responsibleName;
-    phoneController.text = profile.phone;
+    phoneController.text =
+        PhoneInputFormatter.format(profile.phone.replaceAll(RegExp(r'\D'), ''));
     emailController.text = profile.email;
     cnpjController.text = profile.cnpj;
     _logoBase64 = profile.logoBase64;
@@ -196,94 +198,107 @@ class _ProfileScreenState extends State<ProfileScreen> {
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
         backgroundColor: AppColors.background,
-        body: ListView(
-          padding: const EdgeInsets.only(bottom: 28),
-          children: [
-            Stack(children: [
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: topInset + 150,
-                child: const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [AppColors.primary, Color(0xFF5E1218)],
-                    ),
-                    borderRadius:
-                        BorderRadius.vertical(bottom: Radius.circular(28)),
+        body: Stack(children: [
+          _body(topInset),
+          // Faixa fixa atrás da barra de status: mantém os ícones brancos
+          // visíveis mesmo quando o conteúdo claro rola por baixo dela.
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: topInset,
+            child: const ColoredBox(color: AppColors.primary),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _body(double topInset) => ListView(
+        padding: const EdgeInsets.only(bottom: 28),
+        children: [
+          Stack(children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: topInset + 150,
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [AppColors.primary, Color(0xFF5E1218)],
                   ),
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(28)),
                 ),
               ),
-              _content(
-                padding: EdgeInsets.fromLTRB(8, topInset + 6, 18, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      IconButton(
-                        tooltip: 'Voltar',
-                        icon: const Icon(Icons.arrow_back, color: Colors.white),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      const Text('Perfil',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 19,
-                              fontWeight: FontWeight.w700)),
-                    ]),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 10, top: 6),
-                      child: _identity(),
-                    ),
-                    const SizedBox(height: 18),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 10),
-                      child: _companyCard(),
-                    ),
-                  ],
-                ),
-              ),
-            ]),
+            ),
             _content(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
+              padding: EdgeInsets.fromLTRB(8, topInset + 6, 18, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _sectionTitle('Como aparece no orçamento'),
-                  _pdfPreview(),
-                  _sectionTitle('Conta'),
-                  _accountCard(),
-                  const SizedBox(height: 18),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFFCEBEB),
-                        foregroundColor: const Color(0xFFA32D2D),
-                        minimumSize: const Size(double.infinity, 50),
-                      ),
-                      onPressed: _signOut,
-                      icon: const Icon(Icons.logout),
-                      label: const Text('Sair da conta'),
+                  Row(children: [
+                    IconButton(
+                      tooltip: 'Voltar',
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                      onPressed: () => Navigator.pop(context),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Center(
-                    child: Text('Serralheria Pro · versão $_appVersion',
+                    const Text('Perfil',
                         style: TextStyle(
-                            fontSize: 12, color: AppColors.mediumGray)),
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700)),
+                  ]),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 10, top: 6),
+                    child: _identity(),
+                  ),
+                  const SizedBox(height: 18),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 10),
+                    child: _companyCard(),
                   ),
                 ],
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
+          ]),
+          _content(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _sectionTitle('Como aparece no orçamento'),
+                _pdfPreview(),
+                _sectionTitle('Conta'),
+                _accountCard(),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFFCEBEB),
+                      foregroundColor: const Color(0xFFA32D2D),
+                      minimumSize: const Size(double.infinity, 50),
+                    ),
+                    onPressed: _signOut,
+                    icon: const Icon(Icons.logout),
+                    label: const Text('Sair da conta'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Center(
+                  child: Text('Serralheria Pro · versão $_appVersion',
+                      style:
+                          TextStyle(fontSize: 12, color: AppColors.mediumGray)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
 
   Widget _content({required EdgeInsets padding, required Widget child}) =>
       Center(
@@ -440,7 +455,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             companyNameController, 'Nome da empresa', Icons.business_outlined),
         _field(responsibleNameController, 'Responsável', Icons.person_outline),
         _field(phoneController, 'Telefone', Icons.phone_outlined,
-            keyboard: TextInputType.phone),
+            keyboard: TextInputType.phone, formatters: [PhoneInputFormatter()]),
         _field(emailController, 'E-mail', Icons.email_outlined,
             keyboard: TextInputType.emailAddress),
         _field(cnpjController, 'CNPJ', Icons.badge_outlined,
@@ -468,12 +483,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ]);
 
   Widget _field(TextEditingController controller, String label, IconData icon,
-          {TextInputType? keyboard, String? hint}) =>
+          {TextInputType? keyboard,
+          String? hint,
+          List<TextInputFormatter>? formatters}) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: TextField(
           controller: controller,
           keyboardType: keyboard,
+          inputFormatters: formatters,
           decoration: InputDecoration(
             labelText: label,
             hintText: hint,

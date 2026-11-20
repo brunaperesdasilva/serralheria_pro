@@ -806,7 +806,14 @@ class _ScheduleFormSheetState extends State<_ScheduleFormSheet> {
     setState(() {
       _budget = budget;
       if (budget != null && _service.text.trim().isEmpty) {
-        _service.text = budget.serviceDescription;
+        // Usa só os itens de serviço; os materiais não descrevem o trabalho.
+        final services = budget.items
+            .where((item) => item.type == BudgetItemType.service)
+            .map((item) => item.description.trim())
+            .where((description) => description.isNotEmpty)
+            .toList();
+        _service.text =
+            services.isEmpty ? budget.serviceDescription : services.join(', ');
       }
     });
   }

@@ -891,7 +891,9 @@ class _BudgetItemSheetState extends State<_BudgetItemSheet> {
                   const SizedBox(width: 10),
                 ],
                 Expanded(
-                  flex: 2,
+                  // Com o botão Remover, os dois dividem a largura por igual
+                  // para "Remover" não quebrar em duas linhas.
+                  flex: widget.item != null ? 1 : 2,
                   child: ElevatedButton.icon(
                     onPressed: _save,
                     icon: const Icon(Icons.check),
