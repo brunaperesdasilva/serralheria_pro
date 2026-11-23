@@ -63,15 +63,24 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       _message('Cadastre um cliente antes de criar um agendamento.');
       return;
     }
-    final saved = await showFormSheet<bool>(
+    final saved = await showFormSheet<ScheduleItem>(
       context: context,
       builder: (_) => _ScheduleFormSheet(item: item),
     );
-    if (saved == true && mounted) {
-      _message(item == null
-          ? 'Compromisso agendado com sucesso!'
-          : 'Compromisso atualizado com sucesso!');
-    }
+    if (saved == null || !mounted) return;
+    // Leva a agenda até o dia salvo, para o compromisso ficar visível.
+    final at = saved.scheduledAt;
+    setState(() {
+      _view = saved.status == ScheduleStatus.completed ||
+              saved.status == ScheduleStatus.cancelled
+          ? _ScheduleView.all
+          : _ScheduleView.upcoming;
+      _selectedDay = at == null ? null : _dayOf(at);
+      if (at != null) _weekStart = _mondayOf(at);
+    });
+    _message(item == null
+        ? 'Compromisso agendado com sucesso!'
+        : 'Compromisso atualizado com sucesso!');
   }
 
   /// Muda só o estado do compromisso (Iniciar, Concluir, Cancelar) e salva.
@@ -861,7 +870,7 @@ class _ScheduleFormSheetState extends State<_ScheduleFormSheet> {
       } else {
         await AppData.addSchedule(value);
       }
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, value);
     } catch (error) {
       if (mounted) {
         setState(() {

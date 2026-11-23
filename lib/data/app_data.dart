@@ -129,18 +129,24 @@ abstract final class AppData {
 
   static Future<void> addSchedule(ScheduleItem value) async {
     value.clientId ??= 0;
-    schedules.add(await repositories.schedules.save(value));
+    final saved = await repositories.schedules.save(value);
+    // O aviso em tempo real pode já ter trazido o item: evita duplicar.
+    schedules.removeWhere((item) => item.id == saved.id);
+    schedules.add(saved);
+    _notify();
   }
 
   static Future<void> updateSchedule(ScheduleItem value) async {
     value.clientId ??= 0;
     _replaceById(
         schedules, await repositories.schedules.save(value), (v) => v.id);
+    _notify();
   }
 
   static Future<void> deleteSchedule(int id) async {
     await repositories.schedules.delete(id);
     schedules.removeWhere((value) => value.id == id);
+    _notify();
   }
 
   static Future<void> saveProfile(CompanyProfile value) async {
