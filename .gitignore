@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Testes das regras do Firestore
+/firestore_rules_test/node_modules/
