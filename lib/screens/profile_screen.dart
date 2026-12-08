@@ -58,7 +58,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     phoneController.text =
         PhoneInputFormatter.format(profile.phone.replaceAll(RegExp(r'\D'), ''));
     emailController.text = profile.email;
-    cnpjController.text = profile.cnpj;
+    cnpjController.text =
+        CnpjInputFormatter.format(profile.cnpj.replaceAll(RegExp(r'\D'), ''));
     _logoBase64 = profile.logoBase64;
   }
 
@@ -459,7 +460,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _field(emailController, 'E-mail', Icons.email_outlined,
             keyboard: TextInputType.emailAddress),
         _field(cnpjController, 'CNPJ', Icons.badge_outlined,
-            keyboard: TextInputType.number, hint: '00.000.000/0000-00'),
+            keyboard: TextInputType.number, hint: '00.000.000/0000-00',
+            formatters: [CnpjInputFormatter()]),
         if (_logoBase64 != null)
           Align(
             alignment: Alignment.centerLeft,

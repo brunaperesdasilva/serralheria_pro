@@ -69,3 +69,31 @@ class PhoneInputFormatter extends TextInputFormatter {
     return buffer.toString();
   }
 }
+
+/// Máscara de CNPJ aplicada enquanto o usuário digita.
+/// O usuário digita só números e o campo mostra: 12.345.678/0001-90
+class CnpjInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    var digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.length > 14) digits = digits.substring(0, 14);
+    final text = format(digits);
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  /// Formata os dígitos; usado também ao abrir um CNPJ salvo sem formatação.
+  static String format(String digits) {
+    final buffer = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i == 2 || i == 5) buffer.write('.');
+      if (i == 8) buffer.write('/');
+      if (i == 12) buffer.write('-');
+      buffer.write(digits[i]);
+    }
+    return buffer.toString();
+  }
+}
